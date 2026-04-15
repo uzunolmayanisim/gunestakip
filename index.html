@@ -1,0 +1,1214 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Güneş Takipçisi</title>
+<!-- SunCalc: Client-side güneş hesaplamaları (kurulum gerektirmez) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/suncalc/1.9.0/suncalc.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Outfit:wght@300;400;600;700;900&display=swap" rel="stylesheet">
+<style>
+/* ================================================================
+   RESET + KÖK DEĞİŞKENLER
+   ================================================================ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  /* Soft arka plan — göz yormayan desaturated tonlar */
+  --bg-top: #07090f;
+  --bg-mid: #0e1220;
+  --bg-bot: #16152a;
+
+  /* Kart & cam */
+  --card:        rgba(255,255,255,0.06);
+  --card-border: rgba(255,255,255,0.09);
+  --blur:        blur(14px);
+
+  /* Metin */
+  --txt:         #e6ddd0;
+  --txt-muted:   rgba(230,221,208,0.50);
+  --txt-dim:     rgba(230,221,208,0.28);
+
+  /* Vurgu */
+  --accent:      #e07a3c;
+  --accent-glow: rgba(224,122,60,0.28);
+
+  /* Fontlar */
+  --fd: 'Outfit', sans-serif;
+  --fm: 'Space Mono', monospace;
+
+  /* Geçişler — ease-in-out, yavaş */
+  --sky-t: 3.5s ease-in-out;
+}
+
+html { font-size: 16px; }
+
+body {
+  font-family: var(--fd);
+  color: var(--txt);
+  min-height: 100vh;
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+  background: linear-gradient(160deg,
+    var(--bg-top) 0%, var(--bg-mid) 55%, var(--bg-bot) 100%);
+  transition: background var(--sky-t);
+  position: relative;
+}
+
+/* Grain doku — hafif derinlik */
+body::after {
+  content: '';
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.025'/%3E%3C/svg%3E");
+  background-size: 160px;
+  opacity: 0.5;
+}
+
+/* Yıldızlar katmanı */
+#starsCanvas {
+  position: fixed; inset: 0; z-index: 1;
+  pointer-events: none;
+  transition: opacity 4s ease-in-out;
+}
+
+/* ================================================================
+   KONUM / BAŞLANGIÇ EKRANI
+   ================================================================ */
+#locScreen {
+  position: relative; z-index: 10;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  min-height: 100vh;
+  gap: 20px; text-align: center;
+  padding: 40px 24px;
+  max-width: 380px; margin: 0 auto;
+}
+.ls-icon  { font-size: 60px; line-height: 1; }
+.ls-title { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; }
+.ls-sub   { font-size: 15px; color: var(--txt-muted); font-family: var(--fm); line-height: 1.6; }
+
+/* HTTPS / hata uyarısı */
+#httpsWarn {
+  display: none;
+  background: rgba(200,70,50,0.12);
+  border: 1px solid rgba(200,70,50,0.35);
+  border-radius: 12px; padding: 14px 16px;
+  font-size: 13px; font-family: var(--fm); color: #f09080;
+  line-height: 1.6; max-width: 320px; text-align: left;
+}
+#httpsWarn.show { display: block; }
+
+/* Büyük buton — tek elle basılabilir */
+.btn-primary {
+  width: 100%; max-width: 320px;
+  padding: 20px 24px; border-radius: 18px; border: none;
+  background: var(--accent); color: #fff;
+  font-family: var(--fd); font-size: 18px; font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 24px var(--accent-glow);
+  transition: transform 0.15s ease, background 0.2s;
+  min-height: 60px;
+}
+.btn-primary:active { transform: scale(0.97); background: #c8682c; }
+
+.btn-secondary {
+  background: none; border: 1px solid var(--card-border);
+  color: var(--txt-muted); border-radius: 14px;
+  padding: 14px 24px; font-size: 15px; font-family: var(--fm);
+  cursor: pointer; min-height: 52px; transition: background 0.15s;
+  width: 100%; max-width: 320px;
+}
+.btn-secondary:active { background: var(--card); }
+
+/* ================================================================
+   ANA UYGULAMA
+   ================================================================ */
+#app {
+  position: relative; z-index: 2;
+  max-width: 430px; margin: 0 auto;
+  padding: 0 16px 40px;
+  min-height: 100vh;
+  display: flex; flex-direction: column; gap: 12px;
+}
+
+/* ================================================================
+   HEADER
+   ================================================================ */
+.header {
+  display: flex; justify-content: space-between; align-items: flex-start;
+  padding: 22px 0 4px;
+}
+.h-left {}
+.h-label {
+  font-size: 11px; font-weight: 700; letter-spacing: 4px;
+  text-transform: uppercase; color: var(--txt-dim); font-family: var(--fm);
+  margin-bottom: 4px;
+}
+.h-time {
+  font-size: 50px; font-weight: 900; letter-spacing: -3px; line-height: 1;
+}
+.h-date { font-size: 12px; color: var(--txt-muted); font-family: var(--fm); margin-top: 4px; }
+
+/* Sürüş butonu */
+.drive-btn {
+  padding: 12px 18px; min-height: 52px; min-width: 90px;
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 50px; color: var(--txt);
+  font-family: var(--fm); font-size: 11px; letter-spacing: 1px;
+  cursor: pointer; backdrop-filter: var(--blur);
+  transition: all 0.25s ease-in-out;
+  margin-top: 10px; white-space: nowrap;
+}
+.drive-btn:active { transform: scale(0.96); }
+.drive-btn.on {
+  background: var(--accent); border-color: var(--accent);
+  color: #fff; font-weight: 700;
+  box-shadow: 0 2px 16px var(--accent-glow);
+}
+
+/* ================================================================
+   HERO BANNER — kritik bilgi
+   ================================================================ */
+.hero {
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 18px; padding: 16px 18px;
+  backdrop-filter: var(--blur);
+  display: flex; align-items: center; gap: 14px;
+}
+.hero-ico { font-size: 30px; flex-shrink: 0; }
+.hero-main { font-size: 18px; font-weight: 700; line-height: 1.2; }
+.hero-sub  { font-size: 12px; color: var(--txt-muted); font-family: var(--fm); margin-top: 4px; }
+
+/* ================================================================
+   UYARI KUTUSU
+   ================================================================ */
+.alert {
+  display: none;
+  background: rgba(210,70,55,0.13);
+  border: 1px solid rgba(210,70,55,0.38);
+  border-radius: 14px; padding: 14px 18px;
+  font-family: var(--fm); font-size: 14px; color: #f09080;
+  text-align: center;
+  animation: alertBlink 2.5s ease-in-out infinite;
+}
+.alert.show { display: block; }
+@keyframes alertBlink { 0%,100%{opacity:1} 50%{opacity:0.50} }
+
+/* ================================================================
+   GÖKYÜZÜ SAHNESİ
+   ================================================================ */
+.sky-wrap {
+  position: relative; width: 100%;
+  aspect-ratio: 16/9;
+  border-radius: 22px; overflow: hidden;
+  border: 1px solid var(--card-border);
+  box-shadow: 0 8px 36px rgba(0,0,0,0.40);
+}
+#skyCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.sky-pill {
+  position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
+  background: rgba(8,10,20,0.55); backdrop-filter: blur(10px);
+  border: 1px solid rgba(255,255,255,0.10);
+  border-radius: 50px; padding: 6px 18px;
+  font-size: 13px; font-family: var(--fm); color: var(--txt);
+  white-space: nowrap;
+}
+
+/* ================================================================
+   GÜN ÇUBUĞU
+   ================================================================ */
+.daybar {
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 16px; padding: 14px 16px;
+  backdrop-filter: var(--blur);
+}
+.sec-label {
+  font-size: 10px; font-weight: 700; letter-spacing: 3px;
+  text-transform: uppercase; color: var(--txt-dim);
+  font-family: var(--fm); margin-bottom: 12px;
+}
+.bar-track {
+  width: 100%; height: 5px;
+  background: rgba(255,255,255,0.07);
+  border-radius: 6px; position: relative; margin-bottom: 8px;
+}
+.bar-fill {
+  position: absolute; left: 0; top: 0; height: 100%;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #b06030, #d0a040, #90b8d0);
+  transition: width 1.8s ease-in-out;
+}
+.bar-thumb {
+  position: absolute; right: -6px; top: 50%;
+  transform: translateY(-50%);
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--txt); border: 2.5px solid var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+}
+.bar-row {
+  display: flex; justify-content: space-between;
+  font-size: 11px; font-family: var(--fm); color: var(--txt-muted);
+}
+.bar-center {
+  text-align: center; font-size: 12px;
+  font-family: var(--fm); color: var(--txt-muted); margin-top: 6px;
+}
+.bar-center span { color: var(--txt); font-weight: 700; }
+
+/* ================================================================
+   KONUM CHIP
+   ================================================================ */
+.loc-chip {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 12px; padding: 11px 14px;
+  backdrop-filter: var(--blur);
+  font-size: 13px; font-family: var(--fm); color: var(--txt-muted);
+  min-height: 46px;
+}
+.loc-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  background: #5db87a; box-shadow: 0 0 6px #5db87a;
+  animation: locPulse 2.5s ease-in-out infinite;
+}
+.loc-dot.err { background: #e06060; box-shadow: 0 0 6px #e06060; animation: none; }
+@keyframes locPulse { 0%,100%{opacity:1} 50%{opacity:0.30} }
+.loc-txt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loc-edit {
+  background: none; border: none; color: var(--accent);
+  font-family: var(--fm); font-size: 13px; cursor: pointer;
+  padding: 4px 6px; min-height: 32px;
+}
+
+/* ================================================================
+   ZAMAN ÇİZELGESİ
+   ================================================================ */
+.tl-card {
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 16px; padding: 14px 16px;
+  backdrop-filter: var(--blur);
+}
+.tl-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 6px;
+  border-bottom: 1px solid rgba(255,255,255,0.05);
+  position: relative;
+}
+.tl-item:last-child { border-bottom: none; }
+.tl-item.active {
+  background: rgba(224,122,60,0.08);
+  border-radius: 10px; padding: 10px 8px;
+}
+.tl-item.active::before {
+  content: '';
+  position: absolute; left: 0; top: 15%; bottom: 15%;
+  width: 3px; background: var(--accent); border-radius: 2px;
+}
+.tl-ico  { font-size: 20px; width: 30px; text-align: center; flex-shrink: 0; }
+.tl-info { flex: 1; min-width: 0; }
+.tl-name { font-size: 14px; font-weight: 600; }
+.tl-desc { font-size: 11px; color: var(--txt-muted); font-family: var(--fm); margin-top: 1px; }
+.tl-cd   { font-size: 11px; color: var(--accent); font-family: var(--fm); margin-top: 2px; }
+.tl-t    { font-size: 16px; font-weight: 700; font-family: var(--fm); flex-shrink: 0; }
+.tl-t.past { opacity: 0.32; }
+
+/* ================================================================
+   BİLGİ KARTLARI (azimut, yükseklik, pusula)
+   ================================================================ */
+.ig { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ic {
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 14px; padding: 14px 12px;
+  backdrop-filter: var(--blur); text-align: center;
+}
+.ic.wide { grid-column: 1 / -1; }
+.ic-lbl {
+  font-size: 10px; font-weight: 700; letter-spacing: 3px;
+  text-transform: uppercase; color: var(--txt-dim); font-family: var(--fm); margin-bottom: 6px;
+}
+.ic-val { font-size: 30px; font-weight: 900; letter-spacing: -1px; line-height: 1; }
+.ic-sub { font-size: 12px; color: var(--txt-muted); font-family: var(--fm); margin-top: 4px; }
+
+/* Pusula */
+.comp-row { display: flex; align-items: center; gap: 16px; padding: 4px 4px 4px 6px; }
+#compassSvg { width: 80px; height: 80px; flex-shrink: 0; }
+.comp-dir  { font-size: 36px; font-weight: 900; letter-spacing: -2px; line-height: 1; }
+.comp-az   { font-size: 12px; font-family: var(--fm); color: var(--txt-muted); margin-top: 3px; }
+.comp-desc { font-size: 13px; color: var(--accent); font-weight: 600; margin-top: 5px; }
+
+/* ================================================================
+   SÜRÜŞ MODU
+   ================================================================ */
+body.drive #app { justify-content: flex-start; }
+
+/* Normal modda gizli elemanlar */
+body.drive .no-drive { display: none !important; }
+
+/* Sürüş paneli — normalde gizli */
+#drivePnl { display: none; flex-direction: column; gap: 14px; padding: 16px 0 8px; }
+body.drive #drivePnl { display: flex; }
+
+.drive-top {
+  display: flex; justify-content: space-between; align-items: center;
+}
+.drive-mode-lbl {
+  font-size: 11px; letter-spacing: 4px; text-transform: uppercase;
+  color: var(--txt-dim); font-family: var(--fm);
+}
+
+/* Büyük saat */
+.d-clock { text-align: center; padding: 12px 0; }
+.d-time  {
+  font-size: 84px; font-weight: 900; letter-spacing: -5px; line-height: 1;
+  color: var(--txt);
+}
+.d-phase { font-size: 22px; font-weight: 600; color: var(--accent); font-family: var(--fm); margin-top: 4px; }
+
+/* Gün batımı / gün doğumu kartları */
+.d-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.d-card {
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 20px; padding: 20px 14px;
+  backdrop-filter: var(--blur); text-align: center;
+}
+.d-lbl {
+  font-size: 11px; letter-spacing: 3px; text-transform: uppercase;
+  color: var(--txt-muted); font-family: var(--fm); margin-bottom: 8px;
+}
+.d-val { font-size: 36px; font-weight: 900; letter-spacing: -2px; line-height: 1; }
+.d-sub { font-size: 13px; color: var(--txt-muted); font-family: var(--fm); margin-top: 5px; }
+
+/* Yön kartı */
+.d-dir {
+  background: var(--card); border: 1px solid var(--card-border);
+  border-radius: 20px; padding: 18px 20px;
+  backdrop-filter: var(--blur); text-align: center;
+}
+.d-dir-lbl {
+  font-size: 11px; letter-spacing: 3px; text-transform: uppercase;
+  color: var(--txt-muted); font-family: var(--fm); margin-bottom: 8px;
+}
+.d-dir-val { font-size: 22px; font-weight: 700; color: var(--txt); line-height: 1.3; }
+
+/* ================================================================
+   MODAL — Manuel konum
+   ================================================================ */
+.modal-bg {
+  position: fixed; inset: 0; z-index: 300;
+  background: rgba(4,6,14,0.82);
+  backdrop-filter: blur(10px);
+  display: none; align-items: center; justify-content: center; padding: 20px;
+}
+.modal-bg.open { display: flex; }
+.modal {
+  background: #131926;
+  border: 1px solid var(--card-border);
+  border-radius: 24px; padding: 28px 22px;
+  width: 100%; max-width: 340px;
+}
+.m-title { font-size: 20px; font-weight: 700; margin-bottom: 4px; }
+.m-sub   { font-size: 13px; color: var(--txt-muted); font-family: var(--fm); margin-bottom: 20px; }
+.modal input {
+  width: 100%;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--card-border);
+  border-radius: 12px; padding: 15px 16px;
+  color: var(--txt); font-family: var(--fm); font-size: 15px;
+  margin-bottom: 12px; outline: none;
+  -webkit-appearance: none;
+  transition: border-color 0.2s;
+}
+.modal input:focus { border-color: var(--accent); }
+.m-btns { display: flex; gap: 10px; margin-top: 4px; }
+.m-btn {
+  flex: 1; padding: 15px; border-radius: 12px; border: none;
+  font-family: var(--fd); font-size: 15px; font-weight: 600;
+  cursor: pointer; min-height: 52px; transition: all 0.15s;
+}
+.m-ok  { background: var(--accent); color: #fff; }
+.m-ok:active { background: #c86830; }
+.m-cancel {
+  background: var(--card); color: var(--txt);
+  border: 1px solid var(--card-border);
+}
+
+/* ================================================================
+   FOOTER
+   ================================================================ */
+.footer {
+  text-align: center; font-size: 11px;
+  color: var(--txt-dim); font-family: var(--fm); padding-bottom: 8px;
+}
+</style>
+</head>
+<body>
+
+<!-- Yıldız canvas (arka plan katmanı) -->
+<canvas id="starsCanvas"></canvas>
+
+<!-- ══════════════════════════════════════════════════════════════
+     KONUM BAŞLANGIÇ EKRANI
+     ══════════════════════════════════════════════════════════════ -->
+<div id="locScreen">
+  <div class="ls-icon">🌅</div>
+  <div class="ls-title">Güneş Takipçisi</div>
+  <div class="ls-sub">
+    Güneş hesaplamalarını yapabilmem için konumuna ihtiyacım var.<br>
+    Konum bilgin bu cihazdan çıkmaz.
+  </div>
+
+  <!-- HTTPS / dosya protokolü uyarısı -->
+  <div id="httpsWarn"></div>
+
+  <!-- ANA BUTON: tıklanınca izin istenir -->
+  <button class="btn-primary" id="locBtn" onclick="askLocation()">
+    📍 Konumumu Kullan
+  </button>
+
+  <button class="btn-secondary" onclick="openModal()">
+    ✎ Koordinat Gireceğim
+  </button>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════
+     ANA UYGULAMA (konum alındıktan sonra görünür)
+     ══════════════════════════════════════════════════════════════ -->
+<div id="app" style="display:none">
+
+  <!-- HEADER -->
+  <div class="header no-drive">
+    <div class="h-left">
+      <div class="h-label">☀ Güneş Takipçisi</div>
+      <div class="h-time" id="hTime">--:--:--</div>
+      <div class="h-date" id="hDate">—</div>
+    </div>
+    <button class="drive-btn" id="driveBtn" onclick="toggleDrive()">🚗 SÜRÜŞ</button>
+  </div>
+
+  <!-- HERO — kritik bilgi ("gün batımına X kaldı") -->
+  <div class="hero no-drive">
+    <div class="hero-ico" id="heroIco">☀</div>
+    <div>
+      <div class="hero-main" id="heroMain">Hesaplanıyor…</div>
+      <div class="hero-sub"  id="heroSub">—</div>
+    </div>
+  </div>
+
+  <!-- UYARI -->
+  <div class="alert" id="alertBox">⚠</div>
+
+  <!-- GÖKYÜZÜ SAHNESİ -->
+  <div class="sky-wrap no-drive">
+    <canvas id="skyCanvas"></canvas>
+    <div class="sky-pill" id="skyPill">—</div>
+  </div>
+
+  <!-- GÜN ÇUBUĞU -->
+  <div class="daybar no-drive">
+    <div class="sec-label">Gün İlerlemesi</div>
+    <div class="bar-track">
+      <div class="bar-fill" id="barFill" style="width:0%">
+        <div class="bar-thumb"></div>
+      </div>
+    </div>
+    <div class="bar-row">
+      <span id="lblRise">—</span>
+      <span id="lblSet">—</span>
+    </div>
+    <div class="bar-center">Gün uzunluğu: <span id="dayLen">—</span></div>
+  </div>
+
+  <!-- KONUM CHIP -->
+  <div class="loc-chip no-drive">
+    <div class="loc-dot" id="locDot"></div>
+    <div class="loc-txt" id="locTxt">—</div>
+    <button class="loc-edit" onclick="openModal()">✎</button>
+  </div>
+
+  <!-- ZAMAN ÇİZELGESİ -->
+  <div class="tl-card no-drive">
+    <div class="sec-label">Zaman Çizelgesi</div>
+    <div id="timeline"></div>
+  </div>
+
+  <!-- AZİMUT / YÜKSEKLİK / PUSULA -->
+  <div class="ig no-drive">
+    <div class="ic">
+      <div class="ic-lbl">Azimut</div>
+      <div class="ic-val" id="azVal">—</div>
+      <div class="ic-sub" id="azDir">—</div>
+    </div>
+    <div class="ic">
+      <div class="ic-lbl">Yükseklik</div>
+      <div class="ic-val" id="altVal">—</div>
+      <div class="ic-sub" id="altSub">—</div>
+    </div>
+    <div class="ic wide">
+      <div class="comp-row">
+        <svg id="compassSvg" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="40" cy="40" r="36" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="1.5"/>
+          <text x="40" y="10"  text-anchor="middle" fill="rgba(255,255,255,0.30)" font-size="8" font-family="Space Mono">K</text>
+          <text x="40" y="75"  text-anchor="middle" fill="rgba(255,255,255,0.30)" font-size="8" font-family="Space Mono">G</text>
+          <text x="7"  y="44"  text-anchor="middle" fill="rgba(255,255,255,0.30)" font-size="8" font-family="Space Mono">B</text>
+          <text x="73" y="44"  text-anchor="middle" fill="rgba(255,255,255,0.30)" font-size="8" font-family="Space Mono">D</text>
+          <g id="cNeedle" transform="rotate(0,40,40)">
+            <polygon points="40,13 43.5,40 40,47 36.5,40" fill="#d4a040" opacity="0.92"/>
+            <circle cx="40" cy="40" r="4.5" fill="#fff" opacity="0.90"/>
+          </g>
+        </svg>
+        <div>
+          <div class="comp-dir"  id="compDir">—</div>
+          <div class="comp-az"   id="compAz">—</div>
+          <div class="comp-desc" id="compDesc">—</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SÜRÜŞ PANELİ -->
+  <div id="drivePnl">
+    <div class="drive-top">
+      <div class="drive-mode-lbl">SÜRÜŞ MODU</div>
+      <button class="drive-btn on" onclick="toggleDrive()">✕ ÇIKIŞ</button>
+    </div>
+
+    <div class="d-clock">
+      <div class="d-time"  id="dClock">--:--</div>
+      <div class="d-phase" id="dPhase">—</div>
+    </div>
+
+    <div class="d-cards">
+      <div class="d-card">
+        <div class="d-lbl">GÜN BATIMI</div>
+        <div class="d-val" id="dSetT">--:--</div>
+        <div class="d-sub" id="dSetL">—</div>
+      </div>
+      <div class="d-card">
+        <div class="d-lbl">GÜN DOĞUMU</div>
+        <div class="d-val" id="dRiseT">--:--</div>
+        <div class="d-sub" id="dRiseL">—</div>
+      </div>
+    </div>
+
+    <div class="d-dir">
+      <div class="d-dir-lbl">Güneş Konumu</div>
+      <div class="d-dir-val" id="dDir">—</div>
+    </div>
+
+    <!-- Uyarı sürüş modunda da -->
+    <div class="alert" id="alertDrive">⚠</div>
+  </div>
+
+  <div class="footer no-drive">Tüm hesaplamalar tarayıcıda · SunCalc.js</div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════
+     MANUEL KONUM MODAL
+     ══════════════════════════════════════════════════════════════ -->
+<div class="modal-bg" id="modal">
+  <div class="modal">
+    <div class="m-title">📍 Manuel Konum</div>
+    <div class="m-sub">Enlem ve boylamı ondalıklı girin</div>
+    <input id="inLat" type="number" placeholder="Enlem (ör: 38.4192)"
+           step="0.0001" min="-90" max="90" inputmode="decimal">
+    <input id="inLon" type="number" placeholder="Boylam (ör: 27.1287)"
+           step="0.0001" min="-180" max="180" inputmode="decimal">
+    <div class="m-btns">
+      <button class="m-btn m-cancel" onclick="closeModal()">İptal</button>
+      <button class="m-btn m-ok"     onclick="applyManual()">Uygula</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════
+     JAVASCRIPT
+     ══════════════════════════════════════════════════════════════ -->
+<script>
+'use strict';
+/* ──────────────────────────────────────────────────────────────
+   GLOBAL DURUM
+   ────────────────────────────────────────────────────────────── */
+let LAT = null, LON = null;
+let driveMode = false;
+let heading = null;         // cihaz pusula başlığı (varsa)
+let starsAlpha = 1.0;       // yıldız katmanı opaklığı
+let lastAlertKey = '';
+
+/* ──────────────────────────────────────────────────────────────
+   YILDIZLAR
+   ────────────────────────────────────────────────────────────── */
+(function initStars() {
+  const cvs = document.getElementById('starsCanvas');
+  const ctx = cvs.getContext('2d');
+  let stars = [];
+
+  function resize() {
+    cvs.width  = window.innerWidth;
+    cvs.height = window.innerHeight;
+    stars = [];
+    const n = Math.floor(cvs.width * cvs.height / 4800);
+    for (let i = 0; i < n; i++) {
+      stars.push({
+        x: Math.random() * cvs.width,
+        y: Math.random() * cvs.height,
+        r: Math.random() * 1.1 + 0.2,
+        ph: Math.random() * Math.PI * 2,
+        sp: Math.random() * 0.005 + 0.003
+      });
+    }
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  (function draw() {
+    ctx.clearRect(0, 0, cvs.width, cvs.height);
+    if (starsAlpha > 0.02) {
+      stars.forEach(s => {
+        s.ph += s.sp;
+        const a = (Math.sin(s.ph) * 0.5 + 0.5) * starsAlpha * 0.72;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255,255,255,${a})`;
+        ctx.fill();
+      });
+    }
+    requestAnimationFrame(draw);
+  })();
+})();
+
+/* ──────────────────────────────────────────────────────────────
+   GÖKYÜZÜ CANVAS — soft, desaturated renkler
+   ────────────────────────────────────────────────────────────── */
+const skyCvs = document.getElementById('skyCanvas');
+const skyCtx = skyCvs.getContext('2d');
+
+/* Soft renk paletleri — parlak değil, göz yormayan */
+const PALETTE = {
+  /* Gece: çok koyu ama pitch black değil */
+  night:      { sky:['#050810','#0b0f1e','#12112a'], gnd:'#030408', glow: null },
+  /* Şafak: pastel turuncu/mor tonu */
+  dawn:       { sky:['#111626','#362038','#7c3828'], gnd:'#140a06', glow:'rgba(180,80,45,0.30)' },
+  /* Altın saat: kırılmış amber */
+  goldenHour: { sky:['#182030','#723218','#aa5820'], gnd:'#100c04', glow:'rgba(190,110,35,0.28)' },
+  /* Gündüz: desaturated mavi — kırılmış ton */
+  day:        { sky:['#1e304c','#2e4868','#6888a8'], gnd:'#080f06', glow:'rgba(140,170,190,0.08)' },
+  /* Öğle zirvesi: biraz daha soğuk */
+  solarNoon:  { sky:['#182a48','#284068','#5878a0'], gnd:'#080f06', glow:'rgba(120,158,188,0.06)' },
+  /* Akşam alacakaranlığı: düşük kontrastlı kırmızı/mor */
+  dusk:       { sky:['#160e22','#44202e','#882018'], gnd:'#0e0606', glow:'rgba(160,60,36,0.26)' },
+};
+
+function resizeSky() {
+  const p = skyCvs.parentElement;
+  skyCvs.width  = p.offsetWidth;
+  skyCvs.height = p.offsetHeight;
+}
+
+function drawSky(sunFrac, altDeg, phase) {
+  const W = skyCvs.width, H = skyCvs.height;
+  const c = skyCtx;
+  c.clearRect(0, 0, W, H);
+
+  const pal = PALETTE[phase] || PALETTE.night;
+  const hy  = H * 0.70; // ufuk y koordinatı
+
+  /* Gökyüzü arka plan */
+  const bg = c.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, pal.sky[0]);
+  bg.addColorStop(0.58, pal.sky[1]);
+  bg.addColorStop(1, pal.sky[2]);
+  c.fillStyle = bg;
+  c.fillRect(0, 0, W, H);
+
+  /* Zemin */
+  const gr = c.createLinearGradient(0, hy, 0, H);
+  gr.addColorStop(0, pal.gnd);
+  gr.addColorStop(1, '#020204');
+  c.fillStyle = gr;
+  c.fillRect(0, hy, W, H - hy);
+
+  /* Ufuk parlaması (yumuşak, düşük yoğunluklu) */
+  if (pal.glow) {
+    const gx = W * Math.max(0.05, Math.min(0.95, sunFrac));
+    const gl = c.createRadialGradient(gx, hy, 0, gx, hy, W * 0.55);
+    gl.addColorStop(0, pal.glow);
+    gl.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = gl;
+    c.fillRect(0, 0, W, H);
+  }
+
+  /* Ufuk çizgisi */
+  c.beginPath();
+  c.moveTo(0, hy); c.lineTo(W, hy);
+  c.strokeStyle = 'rgba(255,255,255,0.07)';
+  c.lineWidth = 1;
+  c.stroke();
+
+  /* Güneş yayı (noktalı) */
+  const aCX = W / 2, aCY = hy + H * 0.06;
+  const aRX = W * 0.43, aRY = hy * 0.78;
+  c.beginPath();
+  c.ellipse(aCX, aCY, aRX, aRY, 0, Math.PI, 0);
+  c.strokeStyle = 'rgba(255,255,255,0.045)';
+  c.lineWidth = 1.5;
+  c.setLineDash([3, 10]);
+  c.stroke();
+  c.setLineDash([]);
+
+  /* Güneş pozisyonu */
+  const ang  = Math.PI * (1 - sunFrac);
+  const sunX = aCX + aRX * Math.cos(ang);
+  const sunY = aCY - aRY * Math.sin(ang);
+
+  if (altDeg > -18) {
+    const sr = 12;
+    /* Hale — çok yumuşak */
+    if (phase !== 'night') {
+      const hR  = sr * (phase === 'day' || phase === 'solarNoon' ? 3.0 : 4.2);
+      const hA  = phase === 'day' || phase === 'solarNoon' ? 0.09 : 0.18;
+      const hg  = c.createRadialGradient(sunX, sunY, 0, sunX, sunY, hR * 2.2);
+      hg.addColorStop(0, `rgba(240,200,110,${hA})`);
+      hg.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = hg;
+      c.beginPath(); c.arc(sunX, sunY, hR * 2.2, 0, Math.PI * 2); c.fill();
+    }
+
+    /* Güneş dairesi */
+    const sc = c.createRadialGradient(sunX - 2, sunY - 2, 1, sunX, sunY, sr);
+    if (phase === 'dawn' || phase === 'dusk') {
+      sc.addColorStop(0, '#ffecd4'); sc.addColorStop(0.5, '#d07840'); sc.addColorStop(1, '#a03018');
+    } else if (phase === 'goldenHour') {
+      sc.addColorStop(0, '#fff4d8'); sc.addColorStop(0.4, '#d8a030'); sc.addColorStop(1, '#b06818');
+    } else if (phase === 'night') {
+      sc.addColorStop(0, 'rgba(160,130,80,0.18)'); sc.addColorStop(1, 'rgba(0,0,0,0)');
+    } else {
+      /* Gündüz — daha az sarı, daha soft */
+      sc.addColorStop(0, '#fefef0'); sc.addColorStop(0.35, '#e0d060'); sc.addColorStop(1, '#b8a030');
+    }
+    c.fillStyle = sc;
+    c.beginPath(); c.arc(sunX, sunY, sr, 0, Math.PI * 2); c.fill();
+  }
+
+  /* Hafif bulut dokusu (yalnızca gündüz/altın saat) */
+  if (phase === 'day' || phase === 'solarNoon' || phase === 'goldenHour') {
+    [[0.15, 0.30, 0.12, 0.06], [0.70, 0.22, 0.10, 0.05], [0.46, 0.50, 0.08, 0.04]]
+    .forEach(([cx, cy, cr, a]) => {
+      const cg = c.createRadialGradient(W*cx, hy*cy, 0, W*cx, hy*cy, W*cr);
+      cg.addColorStop(0, `rgba(255,255,255,${a})`);
+      cg.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = cg;
+      c.beginPath(); c.ellipse(W*cx, hy*cy, W*cr, W*cr*0.35, 0, 0, Math.PI*2); c.fill();
+    });
+  }
+}
+
+/* ──────────────────────────────────────────────────────────────
+   GEOLOCATİON — BUTON TETİKLİ (otomatik değil)
+   ────────────────────────────────────────────────────────────── */
+function askLocation() {
+  /* file:// protokol uyarısı */
+  if (location.protocol === 'file:') {
+    showWarn('⚠ Bu dosya <strong>file://</strong> ile açıldı. Konum API\'si Chrome/Edge\'de çalışmayabilir. Manuel koordinat girmeyi deneyin ya da dosyayı bir sunucu üzerinden açın.');
+    /* Yine de deneyelim — bazı tarayıcılar izin verebilir */
+  }
+
+  if (!navigator.geolocation) {
+    showWarn('⚠ Bu tarayıcı konum özelliğini desteklemiyor. Lütfen koordinat girin.');
+    return;
+  }
+
+  const btn = document.getElementById('locBtn');
+  btn.textContent = '⏳ İzin bekleniyor…';
+  btn.disabled = true;
+
+  navigator.geolocation.getCurrentPosition(
+    pos => onLocation(pos.coords.latitude, pos.coords.longitude, 'gps'),
+    err => {
+      btn.textContent = '📍 Konumumu Kullan';
+      btn.disabled = false;
+      const msgs = {
+        1: 'Konum izni reddedildi. Lütfen koordinat girin ↓',
+        2: 'Konum alınamadı (ağ/GPS sorunu). Koordinat girin ↓',
+        3: 'Zaman aşımı. Koordinat girmek ister misin?',
+      };
+      showWarn('⚠ ' + (msgs[err.code] || 'Bilinmeyen hata.'));
+    },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
+  );
+}
+
+function showWarn(html) {
+  const el = document.getElementById('httpsWarn');
+  el.innerHTML = html;
+  el.classList.add('show');
+}
+
+/* Konum alındıktan sonra uygulamayı başlat */
+function onLocation(la, lo, src) {
+  LAT = la; LON = lo;
+  document.getElementById('locScreen').style.display = 'none';
+  document.getElementById('app').style.display = 'flex';
+
+  /* Konum chip */
+  const ls = Math.abs(la).toFixed(4) + (la >= 0 ? '°K' : '°G');
+  const lo2 = Math.abs(lo).toFixed(4) + (lo >= 0 ? '°D' : '°B');
+  document.getElementById('locTxt').textContent = (src === 'gps' ? '📍 ' : '📌 ') + ls + ', ' + lo2;
+
+  resizeSky();
+  update();
+}
+
+/* ──────────────────────────────────────────────────────────────
+   MODAL
+   ────────────────────────────────────────────────────────────── */
+function openModal()  { document.getElementById('modal').classList.add('open'); }
+function closeModal() { document.getElementById('modal').classList.remove('open'); }
+
+function applyManual() {
+  const la = parseFloat(document.getElementById('inLat').value);
+  const lo = parseFloat(document.getElementById('inLon').value);
+  if (isNaN(la) || isNaN(lo) || la < -90 || la > 90 || lo < -180 || lo > 180) {
+    alert('Geçersiz değerler.\nEnlem: −90 … +90\nBoylam: −180 … +180');
+    return;
+  }
+  closeModal();
+  onLocation(la, lo, 'manual');
+}
+
+/* ──────────────────────────────────────────────────────────────
+   PUSULA
+   ────────────────────────────────────────────────────────────── */
+function initCompass() {
+  if (typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function') {
+    DeviceOrientationEvent.requestPermission()
+      .then(s => { if (s === 'granted') listenOri(); })
+      .catch(() => {});
+  } else {
+    listenOri();
+  }
+}
+function listenOri() {
+  window.addEventListener('deviceorientationabsolute', e => {
+    if (e.alpha != null) heading = e.alpha;
+  }, true);
+  window.addEventListener('deviceorientation', e => {
+    if (e.webkitCompassHeading != null) heading = e.webkitCompassHeading;
+    else if (e.alpha != null && heading === null) heading = (360 - e.alpha) % 360;
+  }, true);
+}
+
+/* ──────────────────────────────────────────────────────────────
+   YARDIMCI FONKSİYONLAR
+   ────────────────────────────────────────────────────────────── */
+const fmt  = d => (!d || isNaN(d)) ? '--:--' : d.toLocaleTimeString('tr-TR', {hour:'2-digit', minute:'2-digit'});
+const fmtD = ms => { if (ms <= 0) ms = 0; const h=Math.floor(ms/3600000), m=Math.floor(ms%3600000/60000); return h>0?`${h}s ${m}dk`:`${m}dk`; };
+const fmtC = ms => { if (ms <= 0) return null; const h=Math.floor(ms/3600000),m=Math.floor(ms%3600000/60000),s=Math.floor(ms%60000/1000); return h>0?`${h}s ${m}dk`:m>0?`${m}dk ${s}s`:`${s}s`; };
+const az2dir = az => ['K','KKD','KD','DKD','D','DGD','GD','GGD','G','GGB','GB','BGB','B','BKB','KB','KKB'][Math.round(az/22.5)%16];
+
+function sunRelDir(az, h) {
+  if (h === null) return az2dir(az) + ' yönünde (' + Math.round(az) + '°)';
+  const r = ((az - h) + 360) % 360;
+  if (r < 22.5  || r >= 337.5) return '☀ Tam önünüzde';
+  if (r < 67.5)  return '☀ Sağ ön köşenizde';
+  if (r < 112.5) return '☀ Tam sağınızda';
+  if (r < 157.5) return '☀ Sağ arka köşenizde';
+  if (r < 202.5) return '☀ Tam arkanızda';
+  if (r < 247.5) return '☀ Sol arka köşenizde';
+  if (r < 292.5) return '☀ Tam solunuzda';
+  return '☀ Sol ön köşenizde';
+}
+
+/* ──────────────────────────────────────────────────────────────
+   EVRE TESPİTİ
+   ────────────────────────────────────────────────────────────── */
+function phase(now, t, alt) {
+  const n = now.getTime();
+  if (alt < -18 || n < t.dawn.getTime())              return 'night';
+  if (n < t.sunrise.getTime())                         return 'dawn';
+  if (n < t.goldenHourEnd.getTime())                   return 'goldenHour';
+  if (n < t.solarNoon.getTime() - 25 * 60000)         return 'day';
+  if (n < t.solarNoon.getTime() + 25 * 60000)         return 'solarNoon';
+  if (n < t.goldenHour.getTime())                      return 'day';
+  if (n < t.sunset.getTime())                          return 'goldenHour';
+  if (n < t.dusk.getTime())                            return 'dusk';
+  return 'night';
+}
+
+/* ──────────────────────────────────────────────────────────────
+   ARKA PLAN CSS DEĞİŞKENİ (soft paletler)
+   ────────────────────────────────────────────────────────────── */
+const BG = {
+  night:     ['#050810','#0b0f1e','#12112a'],
+  dawn:      ['#111626','#362038','#7c3828'],
+  goldenHour:['#182030','#6a2e16','#a05020'],
+  day:       ['#1e304c','#2e4868','#6888a8'],
+  solarNoon: ['#182a48','#284068','#5878a0'],
+  dusk:      ['#160e22','#44202e','#882018'],
+};
+function updateBg(ph) {
+  const [t,m,b] = BG[ph] || BG.night;
+  document.body.style.setProperty('--bg-top', t);
+  document.body.style.setProperty('--bg-mid', m);
+  document.body.style.setProperty('--bg-bot', b);
+}
+
+/* ──────────────────────────────────────────────────────────────
+   HERO BANNER
+   ────────────────────────────────────────────────────────────── */
+function updateHero(now, t, ph) {
+  const n = now.getTime();
+  const icons = {night:'🌙',dawn:'🌅',goldenHour:'🌇',day:'☀',solarNoon:'🌞',dusk:'🌃'};
+  document.getElementById('heroIco').textContent = icons[ph] || '☀';
+
+  const ms = [
+    {t:t.dawn.getTime(),          lbl:'İlk ışıklara'},
+    {t:t.sunrise.getTime(),       lbl:'Gün doğumuna'},
+    {t:t.goldenHourEnd.getTime(), lbl:'Altın saat bitimine'},
+    {t:t.solarNoon.getTime(),     lbl:'Öğle zirvesine'},
+    {t:t.goldenHour.getTime(),    lbl:'Altın saate'},
+    {t:t.sunset.getTime(),        lbl:'Gün batımına'},
+    {t:t.dusk.getTime(),          lbl:'Alacakaranlığa'},
+    {t:t.night.getTime(),         lbl:'Geceye'},
+  ];
+  for (const m of ms) {
+    const d = m.t - n;
+    if (d > 0 && d < 8 * 3600000) {
+      document.getElementById('heroMain').textContent = `${m.lbl} ${fmtC(d)} kaldı`;
+      document.getElementById('heroSub').textContent  = `Batış: ${fmt(t.sunset)} · Doğuş: ${fmt(t.sunrise)}`;
+      return;
+    }
+  }
+  const pTxt = {night:'Gece Vakti',dawn:'Şafak Sökülüyor',goldenHour:'Altın Saat',
+                day:'Gündüz Vakti',solarNoon:'Öğle Zirvesi',dusk:'Alacakaranlık'};
+  document.getElementById('heroMain').textContent = icons[ph] + ' ' + (pTxt[ph] || '—');
+  document.getElementById('heroSub').textContent  = `Batış: ${fmt(t.sunset)} · Doğuş: ${fmt(t.sunrise)}`;
+}
+
+/* ──────────────────────────────────────────────────────────────
+   ZAMAN ÇİZELGESİ
+   ────────────────────────────────────────────────────────────── */
+function updateTL(events, now) {
+  const n = now.getTime();
+  const tl = document.getElementById('timeline');
+  tl.innerHTML = '';
+
+  let ai = -1;
+  events.forEach((ev, i) => { if (ev.t && !isNaN(ev.t) && ev.t.getTime() <= n) ai = i; });
+
+  events.forEach((ev, i) => {
+    const past   = ev.t && !isNaN(ev.t) && ev.t.getTime() < n;
+    const active = i === ai;
+    const d      = ev.t && !isNaN(ev.t) ? ev.t.getTime() - n : null;
+    let cd = '';
+    if (d !== null && d > 0 && d < 24*3600000)          cd = fmtC(d) + ' sonra';
+    else if (d !== null && d < 0 && d > -3600000 && active) cd = fmtC(-d) + ' önce';
+
+    const el = document.createElement('div');
+    el.className = 'tl-item' + (active ? ' active' : '');
+    el.innerHTML = `
+      <div class="tl-ico">${ev.ico}</div>
+      <div class="tl-info">
+        <div class="tl-name">${ev.name}</div>
+        <div class="tl-desc">${ev.desc}</div>
+        ${cd ? `<div class="tl-cd">${cd}</div>` : ''}
+      </div>
+      <div class="tl-t${past && !active ? ' past' : ''}">${fmt(ev.t)}</div>`;
+    tl.appendChild(el);
+  });
+}
+
+/* ──────────────────────────────────────────────────────────────
+   UYARILAR
+   ────────────────────────────────────────────────────────────── */
+function checkAlerts(now, t) {
+  const n = now.getTime();
+  const d15 = t.sunset.getTime() - n;
+  const dN  = t.night.getTime()  - n;
+
+  let key = '', txt = '';
+  if (d15 > 0 && d15 <= 15*60000)         { key='s15';  txt=`⚠ Gün batımına ${fmtC(d15)} kaldı!`; }
+  else if (dN > 0 && dN <= 6*60000)        { key='n6';   txt=`🌙 Gece başlamak üzere! (${fmtC(dN)})`; }
+  else if (n > t.night.getTime() && n - t.night.getTime() < 10*60000)
+                                            { key='ns';   txt='🌙 Gece başladı.'; }
+
+  ['alertBox','alertDrive'].forEach(id => {
+    const el = document.getElementById(id); if (!el) return;
+    if (key) { el.textContent = txt; el.classList.add('show'); }
+    else el.classList.remove('show');
+  });
+  lastAlertKey = key;
+}
+
+/* ──────────────────────────────────────────────────────────────
+   SÜRÜŞ PANELİ
+   ────────────────────────────────────────────────────────────── */
+function updateDrive(now, t, ph, az) {
+  document.getElementById('dClock').textContent =
+    now.toLocaleTimeString('tr-TR', {hour:'2-digit', minute:'2-digit'});
+
+  const pTxt = {night:'🌙 Gece',dawn:'🌅 Şafak',goldenHour:'🌇 Altın Saat',
+                day:'☀ Gündüz',solarNoon:'🌞 Öğle',dusk:'🌃 Alacakaranlık'};
+  document.getElementById('dPhase').textContent = pTxt[ph] || '—';
+
+  /* Gün batımı */
+  document.getElementById('dSetT').textContent = fmt(t.sunset);
+  const toSet = t.sunset.getTime() - now.getTime();
+  document.getElementById('dSetL').textContent = toSet > 0 ? fmtC(toSet) + ' kaldı' : '✓ Geçti';
+
+  /* Gün doğumu (bugün geçtiyse yarın) */
+  let nextRise = t.sunrise;
+  if (t.sunrise.getTime() < now.getTime()) {
+    const tmrw = new Date(now); tmrw.setDate(tmrw.getDate() + 1);
+    nextRise = SunCalc.getTimes(tmrw, LAT, LON).sunrise;
+  }
+  document.getElementById('dRiseT').textContent = fmt(nextRise);
+  const toRise = nextRise.getTime() - now.getTime();
+  document.getElementById('dRiseL').textContent = toRise > 0 ? fmtC(toRise) + ' sonra' : '—';
+
+  document.getElementById('dDir').textContent = sunRelDir(az, heading);
+}
+
+/* ──────────────────────────────────────────────────────────────
+   ANA GÜNCELLEME
+   ────────────────────────────────────────────────────────────── */
+function update() {
+  const now = new Date();
+
+  /* Saat & tarih */
+  document.getElementById('hTime').textContent = now.toLocaleTimeString('tr-TR');
+  document.getElementById('hDate').textContent =
+    now.toLocaleDateString('tr-TR', {weekday:'long', year:'numeric', month:'long', day:'numeric'});
+
+  if (LAT === null) return;
+
+  const t    = SunCalc.getTimes(now, LAT, LON);
+  const pos  = SunCalc.getPosition(now, LAT, LON);
+  const alt  = pos.altitude * (180 / Math.PI);
+  const az   = (pos.azimuth  * (180 / Math.PI) + 180 + 360) % 360;
+  const ph   = phase(now, t, alt);
+
+  /* Güneş kesri (doğuş → batış) */
+  const rMs = t.sunrise.getTime(), sMs = t.sunset.getTime(), nMs = now.getTime();
+  const dayL = sMs - rMs;
+  const frac = Math.max(0.02, Math.min(0.98, (nMs - rMs) / dayL));
+
+  /* Sky canvas */
+  resizeSky();
+  drawSky(frac, alt, ph);
+
+  /* Arka plan */
+  updateBg(ph);
+
+  /* Yıldız opaklığı — yumuşak geçiş */
+  const tStars = ph === 'night' ? 1.0 : (ph === 'dawn' || ph === 'dusk') ? 0.30 : 0.0;
+  starsAlpha += (tStars - starsAlpha) * 0.02; // her saniye smooth yaklaş
+
+  /* Gökyüzü etiketi */
+  const skyTxt = buildSkyTxt(now, t, ph);
+  document.getElementById('skyPill').textContent = skyTxt;
+
+  /* Hero */
+  updateHero(now, t, ph);
+
+  /* Gün çubuğu */
+  document.getElementById('barFill').style.width = (frac * 100).toFixed(1) + '%';
+  document.getElementById('lblRise').textContent = fmt(t.sunrise);
+  document.getElementById('lblSet').textContent  = fmt(t.sunset);
+  document.getElementById('dayLen').textContent  = fmtD(Math.max(0, dayL));
+
+  /* Zaman çizelgesi */
+  const events = [
+    {ico:'🌌', name:'Astronomik Şafak',  desc:'Yıldızlar sönüyor',     t: t.nauticalDawn},
+    {ico:'🌅', name:'Sivil Şafak',        desc:'İlk ışıklar',           t: t.dawn},
+    {ico:'☀️', name:'Gün Doğumu',          desc:'Güneş ufukta',          t: t.sunrise},
+    {ico:'🌤', name:'Altın Saat Bitti',    desc:'Gündüz başladı',        t: t.goldenHourEnd},
+    {ico:'🌞', name:'Öğle Zirvesi',        desc:'Güneş en yüksekte',     t: t.solarNoon},
+    {ico:'🌇', name:'Altın Saat Başladı',  desc:'Yumuşak ışık',          t: t.goldenHour},
+    {ico:'🌆', name:'Gün Batımı',          desc:'Güneş ufkun altına',    t: t.sunset},
+    {ico:'🌃', name:'Alacakaranlık',       desc:'Son ışıklar',           t: t.dusk},
+    {ico:'🌙', name:'Gece',                desc:'Karanlık başladı',      t: t.night},
+  ];
+  updateTL(events, now);
+
+  /* Azimut / Yükseklik */
+  document.getElementById('azVal').textContent  = Math.round(az) + '°';
+  document.getElementById('azDir').textContent  = az2dir(az) + ' yönü';
+  document.getElementById('altVal').textContent = Math.round(alt) + '°';
+  document.getElementById('altSub').textContent = alt > 0 ? 'Ufkun üzerinde' : 'Ufkun altında';
+
+  /* Pusula */
+  document.getElementById('cNeedle').setAttribute('transform', `rotate(${az},40,40)`);
+  document.getElementById('compDir').textContent  = az2dir(az);
+  document.getElementById('compAz').textContent   = 'Azimut: ' + Math.round(az) + '°';
+  document.getElementById('compDesc').textContent = sunRelDir(az, heading);
+
+  /* Uyarılar */
+  checkAlerts(now, t);
+
+  /* Sürüş */
+  if (driveMode) updateDrive(now, t, ph, az);
+}
+
+function buildSkyTxt(now, t, ph) {
+  const n = now.getTime();
+  const ms = [
+    {t: t.sunrise.getTime(), lbl:'Gün doğumuna'},
+    {t: t.sunset.getTime(),  lbl:'Gün batımına'},
+    {t: t.dusk.getTime(),    lbl:'Alacakaranlığa'},
+    {t: t.night.getTime(),   lbl:'Geceye'},
+    {t: t.dawn.getTime(),    lbl:'İlk ışıklara'},
+  ];
+  for (const m of ms) {
+    const d = m.t - n;
+    if (d > 0 && d < 4*3600000) return `${m.lbl} ${fmtC(d)} kaldı`;
+  }
+  return {night:'🌙 Gece',dawn:'Şafak',goldenHour:'Altın Saat',
+          day:'☀ Gündüz',solarNoon:'Öğle Zirvesi',dusk:'Alacakaranlık'}[ph] || '—';
+}
+
+/* ──────────────────────────────────────────────────────────────
+   SÜRÜŞ TOGGLE
+   ────────────────────────────────────────────────────────────── */
+function toggleDrive() {
+  driveMode = !driveMode;
+  const btn = document.getElementById('driveBtn');
+  if (driveMode) {
+    document.body.classList.add('drive');
+    btn.classList.add('on');
+    btn.textContent = '✕ ÇIKIŞ';
+    initCompass();
+  } else {
+    document.body.classList.remove('drive');
+    btn.classList.remove('on');
+    btn.textContent = '🚗 SÜRÜŞ';
+  }
+}
+
+/* ──────────────────────────────────────────────────────────────
+   BAŞLANGIÇ
+   ────────────────────────────────────────────────────────────── */
+/* Sayfa file:// ile açıldıysa kullanıcıya bilgi ver */
+if (location.protocol === 'file:') {
+  document.getElementById('httpsWarn').innerHTML =
+    '⚠ Dosya doğrudan açıldı (<strong>file://</strong>). Konum bazı tarayıcılarda çalışmayabilir. Koordinat girişini de kullanabilirsin.';
+  document.getElementById('httpsWarn').classList.add('show');
+}
+
+/* Her saniye güncelle */
+setInterval(() => {
+  // Saat her zaman çalışsın
+  const t = document.getElementById('hTime');
+  if (t) t.textContent = new Date().toLocaleTimeString('tr-TR');
+  if (LAT !== null) update();
+}, 1000);
+
+/* Pencere boyutu değişince canvas'ı yeniden çiz */
+window.addEventListener('resize', () => {
+  if (LAT !== null) { resizeSky(); update(); }
+});
+</script>
+</body>
+</html>
